@@ -1206,6 +1206,25 @@ module SonicPi
           end
 
           ld_library_path = `pw-jack /bin/sh -c 'echo $LD_LIBRARY_PATH'`.strip
+          # pw-jack points LD_LIBRARY_PATH at PipeWire's drop-in libjack, but on
+          # Debian/Ubuntu the value contains the literal ld.so token ${LIB}
+          # (e.g. /usr/${LIB}/pipewire-0.3/jack). ld.so would expand that at load
+          # time, but since we hand the value to scsynth via spawn we must expand
+          # it ourselves. ld.so expands ${LIB} to the arch library dir, which is
+          # "lib/<multiarch>" on Debian/Ubuntu, "lib64" on some distros, or "lib".
+          # Pick whichever expansion actually resolves to existing directories so
+          # scsynth loads PipeWire's libjack instead of falling back to a real
+          # jackd that would grab the sound card directly.
+          if ld_library_path.include?('${LIB}')
+            multiarch = `gcc -print-multiarch 2>/dev/null`.strip
+            multiarch = "#{`uname -m`.strip}-linux-gnu" if multiarch.empty?
+            candidates = ["lib/#{multiarch}", "lib64", "lib"]
+            lib_dir = candidates.find do |c|
+              ld_library_path.split(':').all? { |seg| Dir.exist?(seg.gsub('${LIB}', c)) }
+            end || "lib/#{multiarch}"
+            ld_library_path = ld_library_path.gsub('${LIB}', lib_dir)
+          end
+
           pw_quantum ="#{pw_buffsize}/#{pw_samplerate}"
 
           Util.log "Starting scsynth with LD_LIBRARY_PATH set to #{ld_library_path.inspect} so it uses pipewire's jack"
